@@ -215,11 +215,31 @@ app.post('/start-monitoring', async (req, res) => {
             approachingNotificationSent = true;
           }
 
-          // Second notification: Bus arrived at stop (within 10 meters)
-          if (distance <= 10 && !arrivedNotificationSent) {
-            const message = `🚌 Bus ${bus.id || bus.name} has arrived at ${currentStopData.name}!`;
+          // Check if bus is stopped near the stop (better indicator than just distance)
+          const busSpeed = parseFloat(bus.speed) || 0;
+          const isBusStopped = busSpeed < 2; // Less than 2 km/h is essentially stopped
+          
+          // Second notification: Bus arrived at stop (within 100m and stopped)
+          if (distance <= 100 && isBusStopped && !arrivedNotificationSent) {
+            const message = `🚌 Bus ${bus.id || bus.name} is here at ${currentStopData.name}! (${Math.round(distance)}m away, stopped)`;
             await sendNotification(message);
             console.log('Arrival notification sent:', message);
+            arrivedNotificationSent = true;
+            
+            // Stop monitoring after bus arrives
+            console.log('Bus has arrived - stopping monitoring automatically');
+            monitoring = false;
+            if (monitoringInterval) {
+              clearInterval(monitoringInterval);
+              monitoringInterval = null;
+            }
+          }
+          
+          // Fallback: Very close proximity (within 10 meters) regardless of speed
+          else if (distance <= 10 && !arrivedNotificationSent) {
+            const message = `🚌 Bus ${bus.id || bus.name} has arrived at ${currentStopData.name}!`;
+            await sendNotification(message);
+            console.log('Close proximity arrival notification sent:', message);
             arrivedNotificationSent = true;
             
             // Stop monitoring after bus arrives

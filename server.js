@@ -41,8 +41,13 @@ app.get('/vapid-public-key', (req, res) => {
 
 app.post('/subscribe', (req, res) => {
   const subscription = req.body;
+  
+  // Remove any existing subscription with the same endpoint to prevent duplicates
+  subscriptions = subscriptions.filter(sub => sub.endpoint !== subscription.endpoint);
+  
+  // Add the new subscription
   subscriptions.push(subscription);
-  console.log('New subscription:', subscription);
+  console.log('Subscription added/updated, total subscribers:', subscriptions.length);
   res.status(201).json({ message: 'Subscription added' });
 });
 
@@ -98,8 +103,11 @@ async function sendNotification(message) {
     title: 'Bus Approaching!',
     body: message,
     icon: '/icon.png',
-    badge: '/badge.png'
+    badge: '/badge.png',
+    tag: `bus-notification-${Date.now()}` // Unique tag to prevent duplicate notifications
   });
+
+  console.log(`Sending notification to ${subscriptions.length} subscribers: ${message}`);
 
   const promises = subscriptions.map(subscription => {
     return webpush.sendNotification(subscription, payload)

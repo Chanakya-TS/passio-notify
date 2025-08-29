@@ -4,6 +4,7 @@ class BusNotificationApp {
         this.subscription = null;
         this.selectedStop = null;
         this.isMonitoring = false;
+        this.statusCheckInterval = null;
         
         this.init();
     }
@@ -121,6 +122,9 @@ class BusNotificationApp {
             this.isMonitoring = true;
             this.updateStatus(`Monitoring ${this.getStopName()} for approaching buses`, 'active');
             this.updateUI();
+            
+            // Start checking server status every 15 seconds
+            this.startStatusChecking();
 
         } catch (error) {
             console.error('Subscription failed:', error);
@@ -150,6 +154,9 @@ class BusNotificationApp {
             this.isMonitoring = false;
             this.updateStatus('Notifications disabled', 'waiting');
             this.updateUI();
+            
+            // Stop status checking
+            this.stopStatusChecking();
 
         } catch (error) {
             console.error('Unsubscribe failed:', error);
@@ -210,6 +217,41 @@ class BusNotificationApp {
         const select = document.getElementById('stopSelect');
         const selectedOption = select.options[select.selectedIndex];
         return selectedOption ? selectedOption.textContent : 'Unknown Stop';
+    }
+
+    startStatusChecking() {
+        if (this.statusCheckInterval) {
+            clearInterval(this.statusCheckInterval);
+        }
+        
+        this.statusCheckInterval = setInterval(async () => {
+            await this.checkMonitoringStatus();
+        }, 15000); // Check every 15 seconds
+    }
+    
+    stopStatusChecking() {
+        if (this.statusCheckInterval) {
+            clearInterval(this.statusCheckInterval);
+            this.statusCheckInterval = null;
+        }
+    }
+    
+    async checkMonitoringStatus() {
+        try {
+            const response = await fetch('/monitoring-status');
+            const status = await response.json();
+            
+            // If server says monitoring stopped but UI thinks it's still monitoring
+            if (!status.monitoring && this.isMonitoring) {
+                console.log('Server monitoring stopped - updating UI');
+                this.isMonitoring = false;
+                this.updateStatus('Bus arrived - monitoring stopped automatically', 'success');
+                this.updateUI();
+                this.stopStatusChecking();
+            }
+        } catch (error) {
+            console.error('Failed to check monitoring status:', error);
+        }
     }
 
     urlBase64ToUint8Array(base64String) {

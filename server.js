@@ -287,6 +287,14 @@ app.post('/stop-monitoring', (req, res) => {
   res.json({ message: 'Monitoring stopped' });
 });
 
+app.get('/monitoring-status', (req, res) => {
+  res.json({
+    monitoring: monitoring,
+    stopName: currentStopData ? currentStopData.name : null,
+    stopId: currentStopId
+  });
+});
+
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   console.log('Generate VAPID keys with: npx web-push generate-vapid-keys');

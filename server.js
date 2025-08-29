@@ -171,15 +171,16 @@ app.post('/start-monitoring', async (req, res) => {
         console.log(`[DEBUG] Found ${larkBuses.length} buses on Lark Tuscaloosa route:`);
         larkBuses.forEach(bus => {
           const serviceStatus = bus.outOfService ? 'OUT OF SERVICE' : 'In Service';
+          const busSpeed = parseFloat(bus.speed) || 0;
           
           if (bus.lat === 0 || bus.lng === 0 || bus.lat === null || bus.lng === null) {
-            console.log(`[DEBUG] Bus ID: ${bus.id || bus.name}, Status: ${serviceStatus}, Location: NO GPS DATA (Lat ${bus.lat}, Lng ${bus.lng}), Route: "${bus.route}"`);
+            console.log(`[DEBUG] Bus ID: ${bus.id || bus.name}, Status: ${serviceStatus}, Location: NO GPS DATA (Lat ${bus.lat}, Lng ${bus.lng}), Speed: ${busSpeed.toFixed(1)} km/h, Route: "${bus.route}"`);
           } else {
             const distance = passioClient.calculateDistance(
               currentStopData.lat, currentStopData.lng,
               bus.lat, bus.lng
             );
-            console.log(`[DEBUG] Bus ID: ${bus.id || bus.name}, Status: ${serviceStatus}, Location: Lat ${bus.lat}, Lng ${bus.lng}, Distance: ${Math.round(distance)}m, Route: "${bus.route}"`);
+            console.log(`[DEBUG] Bus ID: ${bus.id || bus.name}, Status: ${serviceStatus}, Location: Lat ${bus.lat}, Lng ${bus.lng}, Distance: ${Math.round(distance)}m, Speed: ${busSpeed.toFixed(1)} km/h, Route: "${bus.route}"`);
           }
         });
 
@@ -218,6 +219,8 @@ app.post('/start-monitoring', async (req, res) => {
           // Check if bus is stopped near the stop (better indicator than just distance)
           const busSpeed = parseFloat(bus.speed) || 0;
           const isBusStopped = busSpeed < 2; // Less than 2 km/h is essentially stopped
+          
+          console.log(`[DEBUG] Bus ${bus.id || bus.name}: ${Math.round(distance)}m away, Speed: ${busSpeed.toFixed(1)} km/h, Stopped: ${isBusStopped}`);
           
           // Second notification: Bus arrived at stop (within 100m and stopped)
           if (distance <= 100 && isBusStopped && !arrivedNotificationSent) {

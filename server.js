@@ -35,6 +35,11 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
+// Serve PWA manifest
+app.get('/manifest.json', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'manifest.json'));
+});
+
 app.get('/vapid-public-key', (req, res) => {
   res.json({ publicKey: vapidKeys.publicKey });
 });
@@ -42,13 +47,34 @@ app.get('/vapid-public-key', (req, res) => {
 app.post('/subscribe', (req, res) => {
   const subscription = req.body;
   
-  // Remove any existing subscription with the same endpoint to prevent duplicates
-  subscriptions = subscriptions.filter(sub => sub.endpoint !== subscription.endpoint);
+  // Validate subscription object
+  if (!subscription || !subscription.endpoint) {
+    return res.status(400).json({ error: 'Invalid subscription object' });
+  }
   
-  // Add the new subscription
-  subscriptions.push(subscription);
-  console.log('Subscription added/updated, total subscribers:', subscriptions.length);
-  res.status(201).json({ message: 'Subscription added' });
+  try {
+    // Remove any existing subscription with the same endpoint to prevent duplicates
+    subscriptions = subscriptions.filter(sub => sub.endpoint !== subscription.endpoint);
+    
+    // Add timestamp to track subscription age
+    const subscriptionWithMeta = {
+      ...subscription,
+      timestamp: Date.now(),
+      userAgent: req.headers['user-agent'] || 'unknown'
+    };
+    
+    // Add the new subscription
+    subscriptions.push(subscriptionWithMeta);
+    console.log('Subscription added/updated, total subscribers:', subscriptions.length);
+    
+    res.status(201).json({ 
+      message: 'Subscription added',
+      timestamp: subscriptionWithMeta.timestamp
+    });
+  } catch (error) {
+    console.error('Error processing subscription:', error);
+    res.status(500).json({ error: 'Failed to process subscription' });
+  }
 });
 
 app.post('/unsubscribe', (req, res) => {
@@ -97,28 +123,75 @@ app.get('/api/stops', async (req, res) => {
   }
 });
 
-// Send notification to all subscribers
+// Send notification to all subscribers with enhanced error handling
 async function sendNotification(message) {
+  if (subscriptions.length === 0) {
+    console.log('No subscribers to send notification to');
+    return;
+  }
+
   const payload = JSON.stringify({
     title: 'Bus Approaching!',
     body: message,
-    icon: '/icon.png',
-    badge: '/badge.png',
-    tag: `bus-notification-${Date.now()}` // Unique tag to prevent duplicate notifications
+    icon: '/icons/icon-192x192.png',
+    badge: '/icons/icon-72x72.png',
+    tag: `bus-notification-${Date.now()}`,
+    timestamp: Date.now(),
+    requireInteraction: true,
+    vibrate: [200, 100, 200, 100, 200],
+    data: {
+      url: '/',
+      timestamp: Date.now()
+    },
+    actions: [
+      {
+        action: 'open',
+        title: 'Open App'
+      },
+      {
+        action: 'close', 
+        title: 'Dismiss'
+      }
+    ]
   });
 
   console.log(`Sending notification to ${subscriptions.length} subscribers: ${message}`);
 
-  const promises = subscriptions.map(subscription => {
-    return webpush.sendNotification(subscription, payload)
-      .catch(err => {
-        console.error('Error sending notification:', err);
-        // Remove invalid subscriptions
-        subscriptions = subscriptions.filter(sub => sub.endpoint !== subscription.endpoint);
-      });
+  const results = [];
+  const invalidSubscriptions = [];
+
+  const promises = subscriptions.map(async (subscription, index) => {
+    try {
+      const result = await webpush.sendNotification(subscription, payload);
+      results.push({ index, success: true, result });
+      console.log(`Notification sent successfully to subscriber ${index + 1}`);
+      return result;
+    } catch (err) {
+      console.error(`Error sending notification to subscriber ${index + 1}:`, err.message);
+      
+      // Check if it's a permanent error (invalid subscription)
+      if (err.statusCode === 400 || err.statusCode === 410 || err.statusCode === 413) {
+        console.log(`Removing invalid subscription ${index + 1} (status: ${err.statusCode})`);
+        invalidSubscriptions.push(subscription);
+      }
+      
+      results.push({ index, success: false, error: err.message });
+      return null;
+    }
   });
 
   await Promise.all(promises);
+  
+  // Remove invalid subscriptions
+  if (invalidSubscriptions.length > 0) {
+    subscriptions = subscriptions.filter(sub => 
+      !invalidSubscriptions.some(invalid => invalid.endpoint === sub.endpoint)
+    );
+    console.log(`Removed ${invalidSubscriptions.length} invalid subscriptions. Remaining: ${subscriptions.length}`);
+  }
+  
+  const successCount = results.filter(r => r.success).length;
+  console.log(`Notification delivery summary: ${successCount}/${subscriptions.length + invalidSubscriptions.length} successful`);
 }
 
 // Monitoring state
@@ -291,11 +364,86 @@ app.get('/monitoring-status', (req, res) => {
   res.json({
     monitoring: monitoring,
     stopName: currentStopData ? currentStopData.name : null,
-    stopId: currentStopId
+    stopId: currentStopId,
+    subscribers: subscriptions.length,
+    uptime: process.uptime()
   });
+});
+
+// Health check endpoint
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    subscribers: subscriptions.length,
+    monitoring: monitoring,
+    uptime: process.uptime()
+  });
+});
+
+// Subscription validation endpoint
+app.post('/validate-subscription', async (req, res) => {
+  const { endpoint } = req.body;
+  
+  if (!endpoint) {
+    return res.status(400).json({ error: 'Endpoint required' });
+  }
+  
+  const subscription = subscriptions.find(sub => sub.endpoint === endpoint);
+  
+  if (!subscription) {
+    return res.status(404).json({ valid: false, message: 'Subscription not found' });
+  }
+  
+  // Check subscription age (consider invalid if older than 7 days)
+  const age = Date.now() - (subscription.timestamp || 0);
+  const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
+  
+  if (age > maxAge) {
+    // Remove old subscription
+    subscriptions = subscriptions.filter(sub => sub.endpoint !== endpoint);
+    return res.json({ valid: false, message: 'Subscription expired', age });
+  }
+  
+  res.json({ 
+    valid: true, 
+    age, 
+    timestamp: subscription.timestamp,
+    userAgent: subscription.userAgent 
+  });
+});
+
+// Cleanup old subscriptions periodically (every hour)
+setInterval(() => {
+  const before = subscriptions.length;
+  const maxAge = 7 * 24 * 60 * 60 * 1000; // 7 days
+  const now = Date.now();
+  
+  subscriptions = subscriptions.filter(sub => {
+    const age = now - (sub.timestamp || 0);
+    return age <= maxAge;
+  });
+  
+  const removed = before - subscriptions.length;
+  if (removed > 0) {
+    console.log(`Cleaned up ${removed} old subscriptions. Remaining: ${subscriptions.length}`);
+  }
+}, 60 * 60 * 1000); // Run every hour
+
+// Graceful shutdown handling
+process.on('SIGTERM', () => {
+  console.log('SIGTERM received, shutting down gracefully');
+  process.exit(0);
+});
+
+process.on('SIGINT', () => {
+  console.log('SIGINT received, shutting down gracefully');
+  process.exit(0);
 });
 
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
   console.log('Generate VAPID keys with: npx web-push generate-vapid-keys');
+  console.log(`PWA manifest available at: http://localhost:${PORT}/manifest.json`);
+  console.log(`Health check available at: http://localhost:${PORT}/health`);
 });
